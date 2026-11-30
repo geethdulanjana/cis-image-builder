@@ -104,10 +104,10 @@ def cloud_image_exceptions(prefix: str) -> dict:
     }
 
 
-def section5_authselect(prefix: str) -> dict:
+def section5_authselect(prefix: str, profile: str = "cis_tke_hardened") -> dict:
     return {
         f"{prefix}_allow_authselect_updates": True,
-        f"{prefix}_authselect_custom_profile_name": "cis_tke_hardened",
+        f"{prefix}_authselect_custom_profile_name": profile,
         f"{prefix}_sshd_allowusers": "",
         f"{prefix}_sshd_allowgroups": "",
     }
@@ -169,7 +169,10 @@ def build_vars(selection: dict, distro: str) -> dict:
     # <prefix>_allow_authselect_updates (role default TRUE). Set it in both
     # directions so a non-section-5 build doesn't trip the profile-name assert.
     if sections.get("5", False):
-        v.update(section5_authselect(prefix))
+        # The profile name only labels the custom authselect profile. Keep the
+        # TKE name for TKE images (unchanged) and use a CVM name otherwise.
+        v.update(section5_authselect(
+            prefix, "cis_tke_hardened" if tke_safe else "cis_cvm_hardened"))
     else:
         v[f"{prefix}_allow_authselect_updates"] = False
 

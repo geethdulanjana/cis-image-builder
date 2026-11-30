@@ -406,3 +406,85 @@ cleanup.
 Known external blocker: builds cannot fully succeed until the RHEL
 subscription/license path is resolved (tracked separately). Audit-score capture
 in the UI is deferred until builds complete.
+
+---
+
+## Image pipeline (automatic builds, release gate, distribution)
+
+A new base image triggers builds for each variant, the result is verified, and
+approved images are shared to a list of accounts. Satellite then tracks the hosts
+launched from them.
+
+```
+base image (tagged)  ->  build: regular CVM (cvm-full), then TKE-safe (tke-safe-full)
+  ->  Packer registers the build CVM with Satellite for packages, applies the CIS role,
+      reboots, writes /etc/rhsm/facts/cis-image.facts, removes the Satellite identity
+  ->  post-boot validation: a throwaway CVM boots the image, reboots, runs OpenSCAP
+  ->  release gate: verified audit exists (and score >= CIS_RELEASE_MIN_SCORE, if set)
+  ->  image named cis-<variant>-<distro>-<date>-<build>, shared to CIS_SHARE_ACCOUNTS
+```
+
+Architecture diagram: `docs/cis-image-pipeline-architecture.drawio` (open in draw.io).
+
+### Presets
+
+| Preset | For | Notes |
+|---|---|---|
+| `cvm-full` | regular CVMs, never TKE | All sections, Level 1 + 2, no Kubernetes exceptions: IP forwarding off, firewalld on, SELinux enforcing, hardened `/var`. Only the cloud-image exceptions remain (no bootloader password, no repo GPG on metadata, no desktop). |
+| `tke-safe-full` | TKE worker nodes | Unchanged. |
+
+"Fully hardened" cannot literally be 100%: a bootloader password needs a secret,
+repository metadata GPG needs signed repos, and a few controls are manual. The
+post-boot audit lists what still fails; that list is the work queue.
+
+### Turn it on
+
+1. Copy `deploy/pipeline.env.example` to `/etc/cis-image-builder/pipeline.env`
+   (mode 0600), fill it in, `systemctl restart cis-image-builder`.
+2. Tag the base image `cis-role=base-rhel9` or `base-rhel10` (or name it
+   `base-rhel10-...`). The first scan only records images that already exist.
+3. Watch `GET /api/pipeline`. Runs move `queued -> building -> done`; a build the gate
+   rejects is kept and can be approved by hand.
+
+| Endpoint | Purpose |
+|---|---|
+| `GET /api/pipeline` | config, base images seen, runs (newest first) |
+| `POST /api/pipeline/discover` | scan for new base images now |
+| `POST /api/pipeline/runs` | `{base_image_id, distro, variants?}` build a specific base image |
+| `POST /api/pipeline/runs/{id}/retry` | queue a fresh build for a failed or rejected run |
+| `POST /api/pipeline/runs/{id}/approve` | release a run the gate rejected |
+| `POST /api/pipeline/runs/{id}/distribute` | share again (new account list, or after a failure) |
+
+Builds still run one at a time; pipeline builds and UI builds share the same lock.
+
+### Satellite
+
+Set `CIS_SATELLITE_URL`, `CIS_SATELLITE_ORG` and `CIS_SATELLITE_ACTIVATION_KEY`.
+Check connectivity first, on the builder and on a CVM in the same subnet and
+security group Packer uses:
+
+```
+SAT_URL=<satellite-or-capsule-host> bash /opt/cis-pipeline/scripts/satellite-preflight.sh
+```
+
+It is read-only. It checks DNS (and whether the address is private), TCP 443, the
+`/rhsm/status` endpoint, the published CA and bootstrap RPM, and the tools the
+registration step needs.
+
+The activation key reaches Packer through `PKR_VAR_satellite_activation_key`, never
+on the command line, and the variable is marked sensitive.
+
+Every image carries `/etc/rhsm/facts/cis-image.facts` (build id, base image, preset,
+variant, distro, build time). Satellite shows it on each host that registers, which
+is how you see which build a host came from. The image keeps the Satellite CA and
+rhsm config but no host identity, so a new node only needs
+`subscription-manager register --org <org> --activationkey <key>`.
+
+Not done yet: hosts registering at first boot, the OpenSCAP policy and scheduled
+scans in Satellite, remediation jobs, and what to do about autoscaled TKE nodes that
+must deregister when removed (waiting for Red Hat).
+
+### Permissions
+
+The builder's CAM role needs `cvm:ModifyImageSharePermission` and
+`cvm:DescribeImageSharePermission` for sharing (added in `infra/cam.tf`; apply it).

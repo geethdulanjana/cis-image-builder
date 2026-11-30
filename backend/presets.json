@@ -37,6 +37,15 @@
       "disabled_controls": [],
       "cloud_image_exceptions": true
     },
+    "cvm-full": {
+      "label": "Regular CVM: Full Hardening",
+      "description": "Every CIS section, Level 1 + Level 2, with NO Kubernetes exceptions: IP forwarding off, firewalld on, SELinux enforcing, /var mounts hardened. For ordinary CVMs, never TKE nodes. Only the cloud-image exceptions remain (no bootloader password, no repo GPG on metadata, no desktop), because they need a secret or break the cloud image. The post-boot audit lists what still fails.",
+      "sections": { "1": true, "2": true, "3": true, "4": true, "5": true, "6": true, "7": true },
+      "levels": { "level_1": true, "level_2": true },
+      "tke_safe": false,
+      "disabled_controls": [],
+      "cloud_image_exceptions": true
+    },
     "custom": {
       "label": "Custom",
       "description": "Start from all sections on + TKE-safe, then the UI lets the user toggle individual controls. Dangerous (breaking) controls are guarded.",

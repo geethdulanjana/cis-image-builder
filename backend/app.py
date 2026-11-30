@@ -45,6 +45,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 import build_runner
+import pipeline as pipeline_mod
 import validation_runner
 import vars_generator
 
@@ -448,6 +449,18 @@ def preview(req: BuildRequest):
 
 @app.post("/api/builds", dependencies=[Depends(require_auth)])
 def submit_build(req: BuildRequest):
+    try:
+        return start_build(req)
+    except pipeline_mod.BuildBusy as e:
+        raise HTTPException(status_code=409, detail=str(e)) from e
+
+
+def start_build(req: BuildRequest) -> dict:
+    """Validate a request and start one build in the background.
+
+    Shared by the HTTP endpoint and the pipeline controller, so both go through
+    the same single-build lock. Raises HTTPException(400) for a bad request and
+    pipeline.BuildBusy when another build is already running."""
     if not req.preset and not req.selection:
         raise HTTPException(status_code=400, detail="Provide preset or selection")
 
@@ -462,12 +475,9 @@ def submit_build(req: BuildRequest):
 
     # One build at a time. Acquire the lock non-blocking; reject if busy.
     if not _build_lock.acquire(blocking=False):
-        raise HTTPException(
-            status_code=409,
-            detail=(
-                f"a build is already running (build_id="
-                f"{_active_build['build_id']}). Wait for it to finish."
-            ),
+        raise pipeline_mod.BuildBusy(
+            f"a build is already running (build_id="
+            f"{_active_build['build_id']}). Wait for it to finish."
         )
 
     build_id = uuid.uuid4().hex[:12]
@@ -480,6 +490,14 @@ def submit_build(req: BuildRequest):
     except Exception:  # noqa: BLE001 — manifest is best-effort, never block a build
         manifest = {"distro": distro, "applied_count": 0, "controls": [], "error": "manifest build failed"}
 
+    # Identity written into the image (and shown by Satellite): which preset and
+    # variant this build is. A TKE-safe selection is the "tke" variant.
+    try:
+        _sel = _resolve_selection(req, distro)
+        image_meta = {"preset": req.preset or "custom", "distro": distro,
+                      "variant": "tke" if _sel.get("tke_safe", True) else "cvm"}
+    except Exception:  # noqa: BLE001
+        image_meta = {"preset": req.preset or "custom", "distro": distro}
     record = {
         "build_id": build_id,
         "label": req.label or req.preset or "custom",
@@ -506,6 +524,7 @@ def submit_build(req: BuildRequest):
                 dry_run=DRY_RUN,
                 base_image_id=base_image_id,
                 distro=distro,
+                image_meta=image_meta,
             )
         finally:
             # Always release the lock, even if the build raised.
@@ -1079,6 +1098,97 @@ def delete_selection(name: str):
         del data["selections"][name]
         _save_selections(data)
     return {"ok": True, "name": name}
+
+
+# ── Image pipeline (base image -> builds -> gate -> share) ────────────────────
+_pipeline: Optional["pipeline_mod.Pipeline"] = None
+
+
+def _get_build_record(build_id: str) -> Optional[dict]:
+    return _load_store()["builds"].get(build_id)
+
+
+def _pipeline_start_build(*, preset: str, distro: str, base_image_id: str, label: str) -> dict:
+    """The pipeline's way to start a build: same path as POST /api/builds."""
+    return start_build(BuildRequest(preset=preset, distro=distro,
+                                    base_image_id=base_image_id, label=label))
+
+
+def get_pipeline() -> "pipeline_mod.Pipeline":
+    global _pipeline
+    if _pipeline is None:
+        cfg = pipeline_mod.PipelineConfig.from_env()
+        cloud = (pipeline_mod.DryRunCloud() if DRY_RUN
+                 else pipeline_mod.TccliImageCloud(cfg.region))
+        _pipeline = pipeline_mod.Pipeline(
+            cfg, cloud, _pipeline_start_build, _get_build_record, dry_run=DRY_RUN)
+    return _pipeline
+
+
+@app.on_event("startup")
+def _start_pipeline():
+    p = get_pipeline()
+    if p.cfg.enabled:
+        p.start()
+
+
+def _need_pipeline_enabled() -> "pipeline_mod.Pipeline":
+    p = get_pipeline()
+    if not p.cfg.enabled:
+        raise HTTPException(status_code=409,
+                            detail="the image pipeline is disabled; set CIS_PIPELINE_ENABLED=1 and restart")
+    return p
+
+
+class PipelineRunRequest(BaseModel):
+    base_image_id: str
+    distro: str                              # rhel9 | rhel10
+    variants: Optional[List[str]] = None     # default: the configured variants
+
+
+@app.get("/api/pipeline", dependencies=[Depends(require_auth)])
+def pipeline_status(limit: int = 100):
+    return get_pipeline().snapshot(limit=max(1, min(limit, 500)))
+
+
+@app.post("/api/pipeline/discover", dependencies=[Depends(require_auth)])
+def pipeline_discover():
+    try:
+        return _need_pipeline_enabled().discover()
+    except pipeline_mod.PipelineError as e:
+        raise HTTPException(status_code=502, detail=str(e)) from e
+
+
+@app.post("/api/pipeline/runs", dependencies=[Depends(require_auth)])
+def pipeline_enqueue(req: PipelineRunRequest):
+    try:
+        runs = _need_pipeline_enabled().enqueue(req.base_image_id, req.distro, req.variants)
+    except pipeline_mod.PipelineError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
+    return {"runs": runs}
+
+
+def _pipeline_action(fn_name: str, run_id: str) -> dict:
+    p = _need_pipeline_enabled()
+    try:
+        return getattr(p, fn_name)(run_id)
+    except pipeline_mod.PipelineError as e:
+        raise HTTPException(status_code=409, detail=str(e)) from e
+
+
+@app.post("/api/pipeline/runs/{run_id}/retry", dependencies=[Depends(require_auth)])
+def pipeline_retry(run_id: str):
+    return _pipeline_action("retry", run_id)
+
+
+@app.post("/api/pipeline/runs/{run_id}/approve", dependencies=[Depends(require_auth)])
+def pipeline_approve(run_id: str):
+    return _pipeline_action("approve", run_id)
+
+
+@app.post("/api/pipeline/runs/{run_id}/distribute", dependencies=[Depends(require_auth)])
+def pipeline_distribute(run_id: str):
+    return _pipeline_action("redistribute", run_id)
 
 
 # ── UI ────────────────────────────────────────────────────────────────────────

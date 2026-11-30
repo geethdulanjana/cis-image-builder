@@ -184,7 +184,7 @@ def collect_openscap_audit(build_id: str) -> dict:
 # Validation connects to the hardened image as this baked non-root sudo user
 # (root ssh is disabled on the hardened image). Key comes from SSM.
 VAL_SSH_USER = os.environ.get("CIS_VAL_USER", "cisval")
-VAL_KEY_SECRET = os.environ.get("CIS_VAL_KEY_SECRET", "cis-platform-shared-builder-ssh-key")
+VAL_KEY_SECRET = os.environ.get("CIS_VAL_KEY_SECRET", "cis-img-harden-platform-shared-builder-ssh-key")
 VAL_KEY_VERSION = os.environ.get("CIS_VAL_KEY_VERSION", "v1")
 
 
@@ -387,8 +387,54 @@ def parse_image_id(text):
     return candidates[-1] if candidates else None
 
 
+_UNSAFE_VALUE = re.compile(r"[^A-Za-z0-9._-]")
+
+# Builder environment variable -> Packer variable (see rhel9-cis.pkr.hcl). They
+# reach Packer as PKR_VAR_<name>, never on the command line, so the activation
+# key does not show up in `ps` or in the build log.
+SATELLITE_ENV = {
+    "CIS_SATELLITE_URL": "satellite_url",
+    "CIS_SATELLITE_ORG": "satellite_org",
+    "CIS_SATELLITE_ACTIVATION_KEY": "satellite_activation_key",
+    "CIS_SATELLITE_CLIENT_PACKAGES": "satellite_client_packages",
+    "CIS_SATELLITE_REQUIRED": "satellite_required",
+}
+
+
+def _safe_value(v) -> str:
+    """Characters allowed in a value we hand to Packer and write into an image."""
+    return _UNSAFE_VALUE.sub("_", str(v))[:64]
+
+
+def packer_var_args(build_id: str, image_meta=None, base_image_id: str = "") -> list:
+    """The -var arguments for one build: the base image, and the identity that
+    gets written into the image (build id, preset, variant, distro) so Satellite
+    can show which build a host came from."""
+    args = []
+    if base_image_id:
+        args += ["-var", f"source_image_id={base_image_id}"]
+    args += ["-var", f"cis_build_id={_safe_value(build_id)}"]
+    for key in ("preset", "variant", "distro"):
+        val = (image_meta or {}).get(key)
+        if val:
+            args += ["-var", f"cis_{key}={_safe_value(val)}"]
+    return args
+
+
+def satellite_pkr_env(environ) -> dict:
+    """PKR_VAR_* settings for Satellite registration, from the builder's
+    environment. Empty when Satellite is not configured (builds then behave as
+    they did before)."""
+    out = {}
+    for src, dst in SATELLITE_ENV.items():
+        val = (environ.get(src) or "").strip()
+        if val:
+            out["PKR_VAR_" + dst] = val
+    return out
+
+
 def run_build(build_id: str, all_yaml: str, on_update=None, dry_run: bool = False,
-              base_image_id: str = "", distro: str = "") -> dict:
+              base_image_id: str = "", distro: str = "", image_meta=None) -> dict:
     """Run one build. Returns the final build record.
 
     base_image_id: if provided, passed to Packer as `-var source_image_id=...`
@@ -492,8 +538,10 @@ def run_build(build_id: str, all_yaml: str, on_update=None, dry_run: bool = Fals
     # override the template's source_image_id via -var so the user can pick the
     # base image per build.
     packer_cmd = ["packer", "build"]
-    if base_image_id:
-        packer_cmd += ["-var", f"source_image_id={base_image_id}"]
+    meta = dict(image_meta or {})
+    meta.setdefault("distro", distro)
+    packer_cmd += packer_var_args(build_id, meta, base_image_id)
+    env.update(satellite_pkr_env(os.environ))
     packer_cmd.append(packer_dir)
 
     try:

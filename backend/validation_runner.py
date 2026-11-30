@@ -40,7 +40,7 @@ LOG_DIR = os.environ.get("CIS_BUILD_LOG_DIR", os.path.join(PIPELINE_DIR, "logs")
 REGION = os.environ.get("TENCENTCLOUD_REGION", "ap-singapore")
 VAL_USER = os.environ.get("CIS_VAL_USER", "cisval")
 # SSM secret holding the PEM private key (same keypair baked into the image).
-VAL_KEY_SECRET = os.environ.get("CIS_VAL_KEY_SECRET", "cis-platform-shared-builder-ssh-key")
+VAL_KEY_SECRET = os.environ.get("CIS_VAL_KEY_SECRET", "cis-img-harden-platform-shared-builder-ssh-key")
 VAL_KEY_VERSION = os.environ.get("CIS_VAL_KEY_VERSION", "v1")
 # Where validation OpenSCAP reports are stored on the builder (served by API).
 VAL_REPORT_DIR = os.environ.get(
@@ -234,12 +234,12 @@ def run_validation(validation_id: str, image_id: str, on_update=None,
             "ResourceType": "instance",
             "Tags": [
                 {"Key": "dialog:Environment", "Value": net.get("environment", "cis")},
-                {"Key": "dialog:Project", "Value": net.get("project", "cis-platform")},
+                {"Key": "dialog:Project", "Value": net.get("project", "cis-img-harden-platform")},
                 {"Key": "dialog:Department", "Value": "IT"},
                 {"Key": "dialog:CostCenter", "Value": "Cloudops"},
                 {"Key": "dialog:DataClassification", "Value": "Cloudops"},
                 {"Key": "dialog:Owner", "Value": "Geeth.Dulanjana"},
-                {"Key": "dialog:ApplicationName", "Value": net.get("project", "cis-platform")},
+                {"Key": "dialog:ApplicationName", "Value": net.get("project", "cis-img-harden-platform")},
                 {"Key": "dialog:Budgetcode", "Value": "Cloudops"},
                 {"Key": "dialog:CxoName", "Value": "IT"},
                 {"Key": "ManagedBy", "Value": "cis-image-builder"},

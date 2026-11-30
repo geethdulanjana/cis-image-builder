@@ -18,6 +18,7 @@ Environment=CIS_AUTH_TOKEN={{ cis_auth_token }}
 Environment=CIS_STORE_PATH={{ state_dir }}/builds_store.json
 Environment=CIS_SELECTIONS_PATH={{ state_dir }}/saved_selections.json
 Environment=CIS_VALIDATIONS_PATH={{ state_dir }}/validations_store.json
+Environment=CIS_PIPELINE_STORE={{ state_dir }}/pipeline_store.json
 
 # Pipeline paths on the builder.
 Environment=CIS_PIPELINE_DIR={{ pipeline_dir }}
@@ -32,6 +33,13 @@ Environment=CIS_BASE_IMAGE_ID={{ cis_base_image_id }}
 Environment=TENCENTCLOUD_REGION={{ tencent_region }}
 # Disable HashiCorp checkpoint calls from packer (no outbound version pings).
 Environment=CHECKPOINT_DISABLE=1
+
+# Image pipeline + Satellite settings (CIS_PIPELINE_*, CIS_SHARE_ACCOUNTS,
+# CIS_RELEASE_MIN_SCORE, CIS_SATELLITE_*). Kept in a file OUTSIDE the repo and not
+# written by Ansible or Terraform, so a redeploy never overwrites it and the
+# Satellite activation key is never stored in either. The leading "-" makes the
+# file optional: without it the pipeline stays disabled. See README, "Image pipeline".
+EnvironmentFile=-/etc/cis-image-builder/pipeline.env
 
 ExecStart=/usr/bin/env python3 -m uvicorn app:app --host 0.0.0.0 --port {{ app_port }}
 
