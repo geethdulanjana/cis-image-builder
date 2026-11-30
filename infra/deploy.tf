@@ -61,5 +61,8 @@ resource "tencentcloud_tat_invocation_invoke_attachment" "deploy_platform" {
     replace_triggered_by = [terraform_data.deploy_hash]
   }
 
-  depends_on = [module.cvm]
+  # module.routes = the 0.0.0.0/0 -> NAT route (which itself needs the NAT gateway).
+  # The deploy script does git clone / pip, so it needs egress BEFORE it runs;
+  # without this Terraform starts it in parallel with the NAT and it times out.
+  depends_on = [module.cvm, module.routes]
 }

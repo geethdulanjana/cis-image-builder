@@ -18,12 +18,15 @@ locals {
   # L4 (TCP/UDP) listeners can carry health-check + backend targets directly.
   l4_protocols = ["TCP", "UDP"]
 
-  # Flatten listener -> targets into a single map for clb_attachment, keyed by
-  # "<listener_key>:<instance_id>:<port>" so each attachment is addressable.
+  # Flatten listener -> targets into a single map for clb_attachment. The key is
+  # "<listener_key>:<target_index>", both known at plan time, so instance_id
+  # (only known after apply on a first build) appears in the VALUE, never the key.
+  # Keying by instance_id failed a from-scratch plan with "for_each ... known only
+  # after apply". Same fix as fleet-ops-platform/infra/modules/clb.
   attachments = merge([
     for lk, l in var.listeners : {
-      for t in l.targets :
-      "${lk}:${t.instance_id}:${t.port}" => {
+      for idx, t in l.targets :
+      "${lk}:${idx}" => {
         listener_key = lk
         instance_id  = t.instance_id
         port         = t.port

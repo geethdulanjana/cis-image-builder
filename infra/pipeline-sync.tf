@@ -55,5 +55,6 @@ resource "tencentcloud_tat_invocation_invoke_attachment" "sync_pipeline" {
     replace_triggered_by = [terraform_data.sync_pipeline_hash]
   }
 
-  depends_on = [module.cvm]
+  # git clone needs egress: wait for the NAT + default route (see deploy.tf).
+  depends_on = [module.cvm, module.routes]
 }

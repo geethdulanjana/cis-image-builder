@@ -13,7 +13,7 @@ module "ssh_keypair_bastion" {
   # Tencent key pair names are limited to 1-25 chars and allow underscores but
   # not hyphens — keep this short and fixed. The SSM secret name has a much
   # larger limit so it keeps the full descriptive prefix.
-  key_name    = "cis_platform_builder" # 20 chars
+  key_name    = "cis_img_harden_builder" # 22 chars (limit 25, no hyphens)
   secret_name = "${local.name_prefix}-builder-ssh-key"
 
   algorithm = "RSA"

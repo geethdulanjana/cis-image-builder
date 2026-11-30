@@ -20,7 +20,7 @@ locals {
   }
 
   # Stable subnet name per key. Derive a clean suffix from the AZ (last segment
-  # of e.g. "ap-singapore-1" -> "1") so names read "cis-platform-shared-subnet-1".
+  # of e.g. "ap-singapore-1" -> "1") so names read "cis-img-harden-platform-shared-subnet-1".
   subnet_names = {
     for k, s in var.subnets :
     k => "${local.name_prefix}-subnet-${element(split("-", s.availability_zone), length(split("-", s.availability_zone)) - 1)}"

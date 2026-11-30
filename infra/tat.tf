@@ -79,5 +79,5 @@ resource "tencentcloud_tat_invocation_invoke_attachment" "render_pkrvars" {
 
   # Render pkrvars AFTER the pipeline is synced, so the latest packer templates
   # are present on the builder before we write the pkrvars into them.
-  depends_on = [module.cvm, tencentcloud_tat_invocation_invoke_attachment.sync_pipeline]
+  depends_on = [module.cvm, module.routes, tencentcloud_tat_invocation_invoke_attachment.sync_pipeline]
 }

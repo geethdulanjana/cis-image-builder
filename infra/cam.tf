@@ -33,6 +33,11 @@ module "cam" {
               "name/cvm:ModifyImageAttribute",
               "name/cvm:DeleteImages",
 
+              # Pipeline distribution: share a finished image to the target accounts
+              # and read who it is already shared with (makes sharing idempotent).
+              "name/cvm:ModifyImageSharePermission",
+              "name/cvm:DescribeImageSharePermission",
+
               # SSH key pairs (temporary key for Packer SSH)
               "name/cvm:DescribeKeyPairs",
               "name/cvm:CreateKeyPair",
